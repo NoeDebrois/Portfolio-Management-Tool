@@ -4,11 +4,39 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from portfolio_tool import data
+from portfolio_tool.bonds import Bond
 
-PAGES = ["risk_return", "diversification", "efficient_frontier", "capm", "performance"]
+PAGES = [
+    "risk_return",
+    "diversification",
+    "efficient_frontier",
+    "capm",
+    "performance",
+    "bonds",
+    "cash_flows",
+]
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """Live mode runs on invented rates; each test provides its own prices."""
+    st.cache_data.clear()
+    monkeypatch.setattr(
+        data, "curve", lambda market, start: data.simulated_curve(start)
+    )
+    monkeypatch.setattr(
+        data,
+        "ecb_usd_per_euro",
+        lambda start: data.simulated_curve(start).parameters["TAU1"],
+    )
+    monkeypatch.setattr(
+        data, "treasury_bonds", lambda: [Bond.parse("US 4.625% 2036-08-15")]
+    )
+    monkeypatch.setattr(data, "ecb_short_rate", lambda start: pd.Series([0.02, 0.02]))
 
 
 @pytest.fixture
@@ -33,7 +61,7 @@ def test_failed_download_offers_simulated_data(monkeypatch):
     monkeypatch.setattr(data, "ecb_short_rate", fail)
     at = AppTest.from_file("../app.py", default_timeout=60).run()
     assert at.error[0].value == "No connection"
-    at.button[0].click().run()
+    next(b for b in at.button if b.label.startswith("Use sim")).click().run()
     assert not at.exception and not at.error
     assert at.title[0].value == "Risk and return"
 
@@ -48,11 +76,10 @@ def test_searched_stock_is_added_and_edits_survive(monkeypatch):
         return result
 
     monkeypatch.setattr(data.YahooPrices, "prices", prices)
-    monkeypatch.setattr(data, "ecb_short_rate", lambda start: pd.Series([0.02, 0.02]))
     monkeypatch.setattr(data, "search_yahoo", lambda q: {"AIR.PA": "AIR.PA · Airbus"})
     at = AppTest.from_file("../app.py", default_timeout=60).run()
     at.text_input(key="query").input("airbus").run()
-    at.button[0].click().run()
+    at.button(key="add-stock").click().run()
     assert not at.exception
     assert "AIR.PA" in at.session_state["context"].weights.index
     assert at.session_state["context"].weights.sum() == pytest.approx(1)
@@ -70,3 +97,24 @@ def test_block_formulas_have_delimiters_on_their_own_line():
     for page in (Path(__file__).parent.parent / "views").glob("*.py"):
         for line in page.read_text(encoding="utf-8").splitlines():
             assert "$$" not in line or line == "$$", page.name
+
+
+def test_bond_is_added_from_the_sidebar(app):
+    spread = next(n for n in app.number_input if n.label.startswith("Spread"))
+    spread.set_value(60).run()
+    app.button(key="add-bond").click().run()
+    assert not app.exception and not app.error
+    added = app.session_state["context"].weights.index[-1]
+    assert Bond.parse(added).spread == pytest.approx(0.006)
+    app.switch_page("views/cash_flows.py").run()
+    assert not app.exception and not app.error
+
+
+def test_portfolio_without_bonds_still_opens_the_bond_pages(app):
+    stocks = pd.DataFrame({"Holding": ["Sim Tech", "Sim Bank"], "Weight": [1.0, 1.0]})
+    app.session_state["rows-Simulated data"] = stocks
+    app.session_state["version-Simulated data"] = 99
+    for page in ("bonds", "cash_flows"):
+        app.switch_page(f"views/{page}.py").run()
+        assert not app.exception and not app.error
+        assert "no bond yet" in app.info[0].value

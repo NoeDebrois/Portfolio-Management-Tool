@@ -1,7 +1,7 @@
 # Portfolio Management Tool
 
-An interactive web app to analyse and optimise a stock portfolio in euros, built in
-Python. It follows the portfolio management topics of CFA Level 1, and each page
+An interactive web app to analyse and optimise a portfolio of stocks and government bonds
+in euros, built in Python. It follows the portfolio management topics of CFA Level 1, and each page
 explains the theory next to the charts.
 
 ![Efficient frontier page, on simulated data](docs/efficient-frontier.png)
@@ -17,13 +17,17 @@ explains the theory next to the charts.
 | Efficient frontier | Minimum variance, maximum Sharpe, capital allocation line, investor utility |
 | Beta and CAPM | Beta regression, security market line, systematic and nonsystematic risk |
 | Performance | Capital market line, Sharpe, Treynor, M² and Jensen's alpha |
+| Bonds | Yield curves, price, yield, duration, convexity and payments of each bond |
+| Cash flows and rates | Calendar of future payments, effect of a change in interest rates |
 
-Holdings are found by company name or ticker and added from the sidebar.
+Holdings are found by company name or ticker and added from the sidebar. So
+are bonds: any fixed-rate US Treasury note or bond outstanding, or a euro area government
+bond whose maturity, coupon and spread you choose.
 
 Weight limits and short sales can be changed, and expected returns can come from
 historical means or from the CAPM.
 
-![Beta and CAPM page, on simulated data](docs/capm.png)
+![Bonds page, on simulated data](docs/bonds.png)
 
 ## Run it
 
@@ -69,6 +73,12 @@ Choose **Simulated data** in the sidebar to try it without a connection.
   so none is stored in this repository.
 - **Risk-free rate:** average 3-month rate of AAA euro area government bonds, from the
   [ECB](https://data.ecb.europa.eu/methodology/yield-curves).
+- **Euro yield curves and exchange rate:** ECB, daily curves of euro area government bonds,
+  AAA rated or all ratings.
+- **US yield curve and bonds:** par yields from the
+  [US Treasury](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve)
+  and terms of outstanding bonds from its
+  [auction data](https://fiscaldata.treasury.gov/datasets/treasury-securities-auctions-data/).
 
 Another price source only needs a `prices(tickers, start)` method; see
 `portfolio_tool/data.py`.
@@ -81,13 +91,17 @@ Another price source only needs a `prices(tickers, start)` method; see
 - Optimised portfolios are fitted and measured on the same history, so they look better
   than they would have been in practice.
 - Optimisation uses SciPy's SLSQP solver. Tests compare it with closed-form solutions.
+- Bond prices are calculated from the curves. They are not market quotes. Tests check the
+  pricing against published US Treasury auction results.
+- A bond's past returns are those of always holding a bond with today's coupon and
+  remaining life, so they show the risk of the position as it is now.
 
 ## Code
 
 ```
 app.py             Sidebar, data loading and navigation
 views/             One file per page
-portfolio_tool/    Statistics, optimisation, CAPM, data and charts, usable without the app
+portfolio_tool/    Statistics, optimisation, CAPM, bonds, data and charts, usable without the app
 tests/             Tests of the maths, the data handling and every page
 ```
 
@@ -95,7 +109,7 @@ Run the tests with `pip install -r requirements-dev.txt && pytest`.
 
 ## Next steps
 
-Government bonds (pricing, duration, convexity and future cash flows), then sensitivity
-and scenario analysis.
+Scenario analysis across stocks, rates and currencies, and tests of the optimised
+portfolios on data they have not seen.
 
 *For education only. Not investment advice.*

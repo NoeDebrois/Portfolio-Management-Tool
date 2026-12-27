@@ -5,24 +5,73 @@ from datetime import date, timedelta
 import pandas as pd
 import streamlit as st
 
-from portfolio_tool import data, stats
-from views.common import Context
+from portfolio_tool import bonds, data, stats
+from portfolio_tool.bonds import Bond
+from views.common import (
+    LIVE,
+    SIMULATED,
+    SIX_HOURS,
+    Context,
+    load_curve,
+    load_usd_per_euro,
+)
 
 st.set_page_config("Portfolio Management Tool", ":material/monitoring:", layout="wide")
 
-LIVE, SIMULATED = "Live market data", "Simulated data"
-SIX_HOURS = 6 * 3600
 MAX_HOLDINGS = 15
+TEN_YEARS_ON = date(date.today().year + 10, 2, 15)
+EURO_BOND = f"EUR 3% {TEN_YEARS_ON}"
 DEFAULTS = {
-    LIVE: (["MSFT", "JNJ", "JPM", "KO", "MC.PA", "SAP.DE", "TTE.PA"], "IWDA.AS"),
-    SIMULATED: (list(data.SimulatedPrices.ASSETS), data.SimulatedPrices.MARKET),
+    LIVE: (
+        ["MSFT", "JNJ", "JPM", "KO", "MC.PA", "SAP.DE", "TTE.PA"]
+        + [EURO_BOND, "US 4.625% 2036-08-15"],
+        "IWDA.AS",
+    ),
+    SIMULATED: (
+        [*data.SimulatedPrices.ASSETS, EURO_BOND],
+        data.SimulatedPrices.MARKET,
+    ),
 }
 
 
+def bond_prices(source: str, name: str, start: date) -> pd.Series:
+    bond = Bond.parse(name)
+    if source == SIMULATED and bond.market != "EUR":
+        raise data.DataError("Simulated data only has EUR bonds.")
+    curve = load_curve(source, bond.market, start)
+    today = curve.dates[-1]
+    if pd.Timestamp(bond.maturity) <= today:
+        raise data.DataError(f"{name} has already matured.")
+    index = bonds.total_return_index(bond, today, curve)
+    if bond.currency == "EUR":
+        return index
+    rate = load_usd_per_euro(start).to_frame(bond.currency)
+    return data.to_eur(index, bond.currency, rate)
+
+
 @st.cache_data(ttl=SIX_HOURS, show_spinner="Loading prices…")
-def load_prices(source: str, tickers: tuple[str, ...], start: date) -> pd.DataFrame:
+def load_stocks(source: str, tickers: tuple[str, ...], start: date) -> pd.DataFrame:
     provider = data.YahooPrices() if source == LIVE else data.SimulatedPrices()
     return provider.prices(list(tickers), start)
+
+
+def load_prices(source: str, symbols: tuple[str, ...], start: date) -> pd.DataFrame:
+    """Stock prices and bond indexes in EUR, one column per symbol."""
+    bond_names = [s for s in symbols if Bond.parse(s)]
+    unreadable = [s for s in symbols if "%" in s and s not in bond_names]
+    if unreadable:
+        raise data.DataError(
+            f"Could not read the bond {unreadable[0]}. Write it like {EURO_BOND}."
+        )
+    stocks = tuple(s for s in symbols if s not in bond_names)
+    parts = [load_stocks(source, stocks, start)] if stocks else []
+    parts += [bond_prices(source, name, start).rename(name) for name in bond_names]
+    return pd.concat(parts, axis=1).sort_index()[list(symbols)]
+
+
+@st.cache_data(ttl=SIX_HOURS, show_spinner="Loading US Treasury bonds…")
+def load_treasury_bonds() -> list[Bond]:
+    return data.treasury_bonds()
 
 
 @st.cache_data(ttl=SIX_HOURS, show_spinner="Loading the ECB rate…")
@@ -56,17 +105,32 @@ def use_simulated():
     st.session_state["source"] = SIMULATED
 
 
-def add_holding(ticker: str):
-    rows = st.session_state[f"edited-{LIVE}"].dropna()
+def add_holding(source: str, name: str):
+    rows = st.session_state[f"edited-{source}"].dropna()
     weight = rows["Weight"].mean() if rows["Weight"].sum() > 0 else 1.0
-    new = pd.DataFrame({"Holding": [ticker], "Weight": [weight]})
-    reset_table(LIVE, pd.concat([rows, new]))
+    new = pd.DataFrame({"Holding": [name], "Weight": [weight]})
+    reset_table(source, pd.concat([rows, new]))
     st.session_state["query"] = ""
 
 
-def ticker_search(held: set[str]):
+def add_button(source: str, name: str, held: set[str], key: str):
+    full = len(st.session_state[f"edited-{source}"].dropna()) >= MAX_HOLDINGS
+    st.button(
+        "Already in your portfolio" if name in held else f"Add {name}",
+        key=key,
+        on_click=add_holding,
+        args=(source, name),
+        disabled=name in held or full,
+        type="primary",
+        width="stretch",
+    )
+    if full:
+        st.caption(f"The limit is {MAX_HOLDINGS} holdings. Remove one first.")
+
+
+def stock_search(held: set[str]):
     query = st.text_input(
-        "Add a stock or ETF", placeholder="Company name or ticker", key="query"
+        "Name or ticker", placeholder="Company name or ticker", key="query"
     ).strip()
     if not query:
         return
@@ -79,17 +143,50 @@ def ticker_search(held: set[str]):
         st.caption("No stock or ETF found.")
         return
     ticker = st.selectbox("Matches", list(matches), format_func=matches.get)
-    full = len(held) >= MAX_HOLDINGS
-    st.button(
-        "Already in your portfolio" if ticker in held else f"Add {ticker}",
-        on_click=add_holding,
-        args=(ticker,),
-        disabled=ticker in held or full,
-        type="primary",
-        width="stretch",
-    )
-    if full:
-        st.caption(f"The limit is {MAX_HOLDINGS} holdings. Remove one first.")
+    add_button(LIVE, ticker, held, "add-stock")
+
+
+def bond_picker(source: str, held: set[str], start: date):
+    markets = list(bonds.MARKETS) if source == LIVE else ["EUR"]
+    market = st.selectbox("Issuer", markets, format_func=bonds.MARKETS.get)
+    try:
+        if market == "US":
+            choices = load_treasury_bonds()
+            target = TEN_YEARS_ON
+            nearest = min(choices, key=lambda b: abs(b.maturity - target))
+            bond = st.selectbox(
+                "Bond",
+                choices,
+                index=choices.index(nearest),
+                format_func=lambda b: f"{b.maturity:%d %b %Y} · {b.coupon * 100:g}%",
+                help="All fixed-rate US Treasury notes and bonds now outstanding.",
+            )
+        else:
+            maturity = st.date_input(
+                "Maturity",
+                TEN_YEARS_ON,
+                min_value=date.today() + timedelta(days=30),
+                max_value=date.today() + timedelta(days=round(30 * 365.25)),
+            )
+            spread = st.number_input(
+                "Spread over the curve (basis points)", -100, 1000, 0, 5,
+                help="Extra yield of your bond compared with this group of countries. "
+                "100 basis points are 1%.",
+            )  # fmt: skip
+            curve = load_curve(source, market, start)
+            fair = bonds.par_coupon(
+                Bond(market, 0.0, maturity, spread / 1e4), curve.dates[-1], curve
+            )
+            coupon = st.number_input(
+                "Coupon (%)", 0.0, 15.0, max(round(fair * 100, 1), 0.0), 0.1,
+                key=f"coupon-{market}-{maturity}-{spread}",
+                help="The default makes the price close to 100.",
+            )  # fmt: skip
+            bond = Bond(market, round(coupon / 100, 6), maturity, spread / 1e4)
+    except data.DataError as error:
+        st.warning(str(error))
+        return
+    add_button(source, bond.name, held, "add-bond")
 
 
 pages = st.navigation(
@@ -99,6 +196,8 @@ pages = st.navigation(
         st.Page("views/efficient_frontier.py", title="Efficient frontier", icon=":material/target:"),
         st.Page("views/capm.py", title="Beta and CAPM", icon=":material/timeline:"),
         st.Page("views/performance.py", title="Performance", icon=":material/leaderboard:"),
+        st.Page("views/bonds.py", title="Bonds", icon=":material/account_balance:"),
+        st.Page("views/cash_flows.py", title="Cash flows and rates", icon=":material/calendar_month:"),
     ]
 )  # fmt: skip
 
@@ -111,9 +210,20 @@ with st.sidebar:
             source, pd.DataFrame({"Holding": tickers, "Weight": [1.0] * len(tickers)})
         )
     rows = st.session_state[f"rows-{source}"]
+    years = st.session_state.get("years", 7)
+    start = date.today() - timedelta(days=round(365.25 * years))
+    edited = st.session_state.setdefault(f"edited-{source}", rows)
+    typed = edited["Holding"].dropna().str.strip()
+    held = {*typed, *typed.str.upper()}
     if source == LIVE:
-        edited = st.session_state.get(f"edited-{LIVE}", rows)
-        ticker_search(set(edited["Holding"].dropna().str.strip().str.upper()))
+        stock_tab, bond_tab = st.tabs(["Add a stock or ETF", "Add a bond"])
+        with stock_tab:
+            stock_search(held)
+        with bond_tab:
+            bond_picker(source, held, start)
+    else:
+        with st.expander("Add a bond"):
+            bond_picker(source, held, start)
     table = st.data_editor(
         rows,
         num_rows="dynamic",
@@ -121,15 +231,23 @@ with st.sidebar:
         width="stretch",
         key=f"holdings-{source}-{st.session_state[f'version-{source}']}",
         column_config={
-            "Holding": st.column_config.TextColumn(required=True),
+            "Holding": st.column_config.TextColumn(required=True, width=135),
             "Weight": st.column_config.NumberColumn(
-                min_value=0.0, default=1.0, required=True, format="%.2f"
+                min_value=0.0,
+                default=1.0,
+                required=True,
+                format="%.2f",
+                width=60,
             ),
         },
     )
     st.session_state[f"edited-{source}"] = table
     st.caption(
-        ("" if source == LIVE else "Invented assets, to try the app offline. ")
+        (
+            ""
+            if source == LIVE
+            else "Invented assets and rates, to try the app offline. "
+        )
         + "Weights are rescaled to 100%. To remove a holding, tick its row and click "
         "the bin icon above the table."
     )
@@ -137,10 +255,9 @@ with st.sidebar:
         benchmark = st.text_input(
             "Benchmark", benchmark, help="IWDA.AS is a world equity ETF quoted in EUR."
         )
-    years = st.slider("Years of history", 2, 15, 7)
+    years = st.slider("Years of history", 2, 15, 7, key="years")
     frequency = st.radio("Return period", list(stats.PERIODS_PER_YEAR), horizontal=True)
 
-    start = date.today() - timedelta(days=round(365.25 * years))
     suggested, rate_note = 2.0, "Default used because the ECB rate is not loaded."
     if source == LIVE:
         try:
@@ -185,7 +302,10 @@ if len(returns) < 24:
     st.stop()
 
 if source == SIMULATED:
-    st.warning("Simulated data: these assets are invented.", icon=":material/science:")
+    st.warning(
+        "Simulated data: these assets and rates are invented.",
+        icon=":material/science:",
+    )
 
 first_prices = prices.apply(pd.Series.first_valid_index)
 if first_prices.max() - first_prices.min() > timedelta(days=60):
@@ -202,8 +322,13 @@ st.session_state["context"] = Context(
     risk_free=risk_free,
     periods=stats.PERIODS_PER_YEAR[frequency],
     frequency=frequency.lower(),
+    source=source,
+    start=start,
 )
-pages.run()
+try:
+    pages.run()
+except data.DataError as error:
+    st.error(str(error))
 st.caption(
     f"{returns.index[0]:%d %b %Y} to {returns.index[-1]:%d %b %Y}, {len(returns)} "
     f"{frequency.lower()} returns in EUR. For education only, not investment advice."

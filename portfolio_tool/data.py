@@ -7,6 +7,7 @@ Yahoo Finance can be replaced without touching the rest of the app.
 from __future__ import annotations
 
 import io
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from typing import Protocol
 
@@ -14,8 +15,26 @@ import numpy as np
 import pandas as pd
 import requests
 
-ECB_URL = "https://data-api.ecb.europa.eu/service/data/YC/{key}"
-ECB_3M_AAA = "B.U2.EUR.4F.G_N_A.SV_C_YM.SR_3M"
+from portfolio_tool.bonds import Bond
+from portfolio_tool.curves import GridCurve, SvenssonCurve, bootstrap_par_yields
+
+ECB_URL = "https://data-api.ecb.europa.eu/service/data/{key}"
+ECB_3M_AAA = "YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_3M"
+ECB_CURVES = {"EUR": "G_N_A", "EUR-ALL": "G_N_C"}  # AAA rated, all ratings
+SVENSSON = ["BETA0", "BETA1", "BETA2", "BETA3", "TAU1", "TAU2"]
+TREASURY_YIELDS_URL = (
+    "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
+    "daily-treasury-rates.csv/{year}/all"
+)
+TREASURY_AUCTIONS_URL = (
+    "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/"
+    "v1/accounting/od/auctions_query"
+)
+# Maturities that the Treasury has published without a break since 2006.
+TREASURY_COLUMNS = {
+    "1 Mo": 1 / 12, "3 Mo": 0.25, "6 Mo": 0.5, "1 Yr": 1, "2 Yr": 2, "3 Yr": 3,
+    "5 Yr": 5, "7 Yr": 7, "10 Yr": 10, "20 Yr": 20, "30 Yr": 30,
+}  # fmt: skip
 
 # Yahoo quotes some markets in hundredths of the currency.
 MINOR_UNITS = {"GBp": "GBP", "GBX": "GBP", "ILA": "ILS", "ZAc": "ZAR"}
@@ -156,24 +175,140 @@ class SimulatedPrices:
         return 100 * (1 + pd.DataFrame(columns, index=days)).cumprod()[tickers]
 
 
+def _get(url: str, source: str, **params) -> requests.Response:
+    try:
+        response = requests.get(url, params=params, timeout=30)
+        response.raise_for_status()
+    except requests.RequestException as error:
+        raise DataError(f"{source} could not be reached: {error}") from error
+    return response
+
+
+def _ecb(key: str, start: date) -> pd.DataFrame:
+    """An ECB query as a table with one row per date and one column per series."""
+    response = _get(
+        ECB_URL.format(key=key),
+        "The ECB",
+        startPeriod=start.isoformat(),
+        format="csvdata",
+    )
+    try:
+        table = pd.read_csv(io.StringIO(response.text))
+        table["TIME_PERIOD"] = pd.to_datetime(table["TIME_PERIOD"])
+        wide = table.pivot(index="TIME_PERIOD", columns="KEY", values="OBS_VALUE")
+    except (KeyError, ValueError) as error:
+        raise DataError("The ECB returned data in an unknown format.") from error
+    wide = wide.dropna().sort_index()
+    if wide.empty:
+        raise DataError("The ECB returned no data.")
+    return wide
+
+
 def ecb_short_rate(start: date) -> pd.Series:
     """Daily 3-month spot rate of AAA euro area government bonds, as a decimal.
 
     The ECB quotes it with continuous compounding. For weekly or monthly
     periods that is almost exactly the nominal annual rate the app works with.
     """
-    try:
-        response = requests.get(
-            ECB_URL.format(key=ECB_3M_AAA),
-            params={"startPeriod": start.isoformat(), "format": "csvdata"},
-            timeout=20,
+    return _ecb(ECB_3M_AAA, start).iloc[:, 0] / 100
+
+
+def ecb_usd_per_euro(start: date) -> pd.Series:
+    return _ecb("EXR/D.USD.EUR.SP00.A", start).iloc[:, 0]
+
+
+def ecb_curve(market: str, start: date) -> SvenssonCurve:
+    key = f"YC/B.U2.EUR.4F.{ECB_CURVES[market]}.SV_C_YM." + "+".join(SVENSSON)
+    table = _ecb(key, start)
+    table.columns = [column.rsplit(".", 1)[-1] for column in table.columns]
+    if set(table.columns) != set(SVENSSON):
+        raise DataError("The ECB curve is incomplete.")
+    betas = [name for name in SVENSSON if name.startswith("BETA")]
+    table[betas] /= 100
+    return SvenssonCurve(table[SVENSSON])
+
+
+def treasury_curve(start: date) -> GridCurve:
+    def year(y: int) -> pd.DataFrame:
+        response = _get(
+            TREASURY_YIELDS_URL.format(year=y),
+            "The US Treasury",
+            type="daily_treasury_yield_curve",
+            field_tdr_date_value=y,
+            _format="csv",
         )
-        response.raise_for_status()
-        table = pd.read_csv(io.StringIO(response.text))
-        dates = pd.to_datetime(table["TIME_PERIOD"])
-        rate = pd.Series(table["OBS_VALUE"].to_numpy() / 100, dates).dropna()
-    except (requests.RequestException, KeyError, ValueError) as error:
-        raise DataError(f"The ECB rate could not be loaded: {error}") from error
-    if rate.empty:
-        raise DataError("The ECB returned no rates.")
-    return rate.sort_index()
+        try:
+            table = pd.read_csv(io.StringIO(response.text))
+            table.index = pd.to_datetime(table["Date"], format="%m/%d/%Y")
+            return table[list(TREASURY_COLUMNS)]
+        except (KeyError, ValueError) as error:
+            # The file of a new year has no rows until its first working day.
+            if y == date.today().year:
+                return pd.DataFrame(columns=list(TREASURY_COLUMNS))
+            raise DataError("The US Treasury sent an unknown format.") from error
+
+    with ThreadPoolExecutor(4) as pool:
+        parts = list(pool.map(year, range(start.year, date.today().year + 1)))
+    par = pd.concat([p for p in parts if len(p)]).astype(float).dropna().sort_index()
+    par = par[par.index >= pd.Timestamp(start)].rename(columns=TREASURY_COLUMNS) / 100
+    if par.empty:
+        raise DataError("The US Treasury returned no yields.")
+    return bootstrap_par_yields(par)
+
+
+def curve(market: str, start: date) -> SvenssonCurve | GridCurve:
+    return treasury_curve(start) if market == "US" else ecb_curve(market, start)
+
+
+def treasury_bonds() -> list[Bond]:
+    """Fixed-rate US notes and bonds that have not matured, shortest first."""
+    response = _get(
+        TREASURY_AUCTIONS_URL,
+        "The US Treasury",
+        **{
+            "fields": "int_rate,maturity_date,inflation_index_security,floating_rate",
+            "filter": "security_type:in:(Note,Bond),"
+            f"maturity_date:gt:{date.today().isoformat()}",
+            "page[size]": 5000,
+        },
+    )
+    try:
+        # A bond auctioned several times appears once per auction.
+        found = {
+            Bond(
+                "US",
+                round(float(row["int_rate"]) / 100, 7),
+                date.fromisoformat(row["maturity_date"]),
+            )
+            for row in response.json()["data"]
+            if row["int_rate"] != "null"
+            and row["inflation_index_security"] != "Yes"
+            and row["floating_rate"] != "Yes"
+        }
+    except (KeyError, ValueError) as error:
+        raise DataError("The US Treasury sent an unknown format.") from error
+    return sorted(found, key=lambda bond: (bond.maturity, bond.coupon))
+
+
+def simulated_curve(start: date) -> SvenssonCurve:
+    """An invented euro curve whose level and slope move at random."""
+    days = pd.bdate_range(start, date.today())
+
+    def path(seed: int, volatility: float) -> np.ndarray:
+        draws = np.random.default_rng([11, seed]).normal(size=len(days))
+        return ((draws - draws.mean()) * volatility / np.sqrt(260)).cumsum()
+
+    level, slope = path(0, 0.007), path(1, 0.006)
+    return SvenssonCurve(
+        pd.DataFrame(
+            {
+                "BETA0": 0.032 + level,
+                "BETA1": -0.012 + slope,
+                "BETA2": -0.005,
+                "BETA3": 0.004,
+                "TAU1": 2.0,
+                "TAU2": 9.0,
+            },
+            index=days,
+        )
+    )

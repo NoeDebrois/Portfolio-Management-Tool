@@ -386,3 +386,73 @@ def ranked_bars(values: pd.Series, value_format: str, t: Theme, highlight: dict)
     fig.update_yaxes(showgrid=False)
     fig.update_layout(margin_t=10)
     return fig
+
+
+def yield_curves(curves: list, t: Theme):
+    """``curves`` holds (name, color, years, today's rates, earlier rates or None)."""
+    fig = _figure(t, "Years to maturity", "Yield", "", ".1%")
+    for name, color, years, now, before in curves:
+        if before is not None:
+            fig.add_scatter(
+                x=years, y=before, mode="lines", name=f"{name}, one year earlier",
+                line=_line(color, 1.5, "dot"),
+                hovertemplate="%{x:.1f} years<br>%{y:.2%}<extra>%{fullData.name}</extra>",
+            )  # fmt: skip
+        fig.add_scatter(
+            x=years, y=now, mode="lines", name=name, line=_line(color, 2.5),
+            hovertemplate="%{x:.1f} years<br>%{y:.2%}<extra>%{fullData.name}</extra>",
+        )  # fmt: skip
+    fig.update_layout(margin_t=70)
+    return fig
+
+
+def price_and_yield(yields, exact, tangent, curved, point, t: Theme):
+    """Bond price against yield, with the duration and convexity approximations."""
+    fig = _figure(t, "Yield to maturity", "Price with accrued interest", ".1%", ".0f")
+    hover = "Yield %{x:.2%}<br>Price %{y:.2f}<extra>%{fullData.name}</extra>"
+    for y, name, line in (
+        (tangent, "Duration only", _line(t.orange, 2, "dash")),
+        (curved, "Duration and convexity", _line(t.aqua, 2, "dot")),
+        (exact, "Exact price", _line(t.blue, 3)),
+    ):
+        fig.add_scatter(
+            x=yields, y=y, mode="lines", name=name, line=line, hovertemplate=hover
+        )
+    fig.add_scatter(
+        x=[point[0]], y=[point[1]], mode="markers", name="Today",
+        marker=_dot(t.ink, t), hovertemplate=hover,
+    )  # fmt: skip
+    return fig
+
+
+def payments(table: pd.DataFrame, y_title: str, t: Theme):
+    """Stacked coupons and principal; one row per bar."""
+    fig = _figure(t, "", y_title, "", ",.0f", height=380)
+    for name, color in (("Coupon", t.blue), ("Principal", t.orange)):
+        fig.add_bar(
+            x=[str(i) for i in table.index], y=table[name], name=name, width=0.6,
+            marker=dict(color=color, line=dict(color=t.surface, width=2)),
+            hovertemplate="%{x}<br>%{y:,.2f}<extra>%{fullData.name}</extra>",
+        )  # fmt: skip
+    fig.update_layout(barmode="stack", legend_traceorder="normal")
+    fig.update_xaxes(type="category")
+    return fig
+
+
+def rate_shock(shifts, exact, tangent, chosen, t: Theme):
+    """Change in value of the bonds when all their yields move together."""
+    fig = _figure(t, "Change in yields", "Change in value (€)", "+.1%", ",.0f")
+    hover = "Yields %{x:+.2%}<br>€%{y:,.0f}<extra>%{fullData.name}</extra>"
+    fig.add_hline(y=0, line=_line(t.axis, 1))
+    for y, name, line in (
+        (tangent, "Duration only", _line(t.orange, 2, "dash")),
+        (exact, "Exact", _line(t.blue, 3)),
+    ):
+        fig.add_scatter(
+            x=shifts, y=y, mode="lines", name=name, line=line, hovertemplate=hover
+        )
+    fig.add_scatter(
+        x=[chosen[0]], y=[chosen[1]], mode="markers", name="Your scenario",
+        marker=_dot(t.ink, t), hovertemplate=hover,
+    )  # fmt: skip
+    return fig

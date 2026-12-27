@@ -3,7 +3,7 @@ import pandas as pd
 import streamlit as st
 
 from portfolio_tool import capm, optimize, plots, stats
-from views.common import context, percent_table, show, theme
+from views.common import LIVE, context, percent_table, show, theme
 
 c, t = context(), theme()
 names = list(c.returns.columns)
@@ -71,6 +71,16 @@ show(
     plots.frontier(points, mu, vol, own, gmv, best, c.risk_free, indifference, t),
     "frontier",
 )
+
+if c.bonds and method == "Historical mean":
+    st.caption(
+        "The historical mean of a bond mostly shows how interest rates moved in the "
+        "past. Rates rose a lot in 2022, which hurt bonds. The yield on the Bonds page "
+        "is a better guide to what a bond held to maturity will earn from here."
+        if c.source == LIVE
+        else "The historical mean of a bond mostly shows how interest rates moved in the "
+        "past. The yield on the Bonds page is a better guide to its future return."
+    )
 
 compared = {"Your portfolio": own, "Minimum variance": gmv}
 if best is not None:

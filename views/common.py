@@ -3,11 +3,26 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 
 import pandas as pd
 import streamlit as st
 
-from portfolio_tool import plots, stats
+from portfolio_tool import data, plots, stats
+from portfolio_tool.bonds import Bond
+
+LIVE, SIMULATED = "Live market data", "Simulated data"
+SIX_HOURS = 6 * 3600
+
+
+@st.cache_data(ttl=SIX_HOURS, max_entries=20, show_spinner="Loading yield curves…")
+def load_curve(source: str, market: str, start: date):
+    return data.curve(market, start) if source == LIVE else data.simulated_curve(start)
+
+
+@st.cache_data(ttl=SIX_HOURS, show_spinner="Loading exchange rates…")
+def load_usd_per_euro(start: date) -> pd.Series:
+    return data.ecb_usd_per_euro(start)
 
 
 @dataclass(frozen=True)
@@ -20,6 +35,13 @@ class Context:
     risk_free: float
     periods: int
     frequency: str
+    source: str
+    start: date
+
+    @property
+    def bonds(self) -> dict[str, Bond]:
+        found = {name: Bond.parse(name) for name in self.weights.index}
+        return {name: bond for name, bond in found.items() if bond}
 
     @property
     def portfolio(self) -> pd.Series:
@@ -46,6 +68,12 @@ def show(figure, key: str):
     st.plotly_chart(
         figure, theme=None, width="stretch", key=key, config={"displaylogo": False}
     )
+
+
+def curve(market: str):
+    """Yield curve history for one of the bond markets."""
+    c = context()
+    return load_curve(c.source, market, c.start)
 
 
 def percent_table(table: pd.DataFrame, plain: tuple[str, ...] = ()):
