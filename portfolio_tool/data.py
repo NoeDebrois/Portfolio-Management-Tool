@@ -75,7 +75,7 @@ class YahooPrices:
         import yfinance as yf
 
         try:
-            currency = yf.Ticker(ticker).fast_info["currency"]
+            currency = yf.Ticker(ticker).get_history_metadata().get("currency")
         except Exception as error:
             raise DataError(f"Could not find the currency of {ticker}.") from error
         if not currency:
