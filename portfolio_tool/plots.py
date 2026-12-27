@@ -456,3 +456,56 @@ def rate_shock(shifts, exact, tangent, chosen, t: Theme):
         marker=_dot(t.ink, t), hovertemplate=hover,
     )  # fmt: skip
     return fig
+
+
+def promised_and_delivered(table: pd.DataFrame, equal: float, t: Theme):
+    """Sharpe ratios of the optimised portfolios before and after the fact."""
+    fig = _figure(t, y_title="Sharpe ratio", y_format=".1f", height=380)
+    for name, color in (("Promised", t.neutral), ("Delivered", t.blue)):
+        fig.add_bar(
+            x=list(table.index), y=table[name], name=name, width=0.2,
+            marker=dict(color=color, cornerradius=4),
+            texttemplate="%{y:.2f}", textposition="outside", cliponaxis=False,
+            textfont=dict(color=t.ink),
+            hovertemplate="%{x}<br>%{y:.2f}<extra>%{fullData.name}</extra>",
+        )  # fmt: skip
+    fig.add_hline(
+        y=equal, line=_line(t.muted, 1.5, "6px,4px"),
+        annotation_text=f"Equal weights delivered {equal:.2f}",
+        annotation_position="top right", annotation_font_color=t.muted,
+    )  # fmt: skip
+    fig.update_layout(barmode="group")
+    return fig
+
+
+def growth_comparison(lines: list, benchmark: tuple, t: Theme):
+    """Growth of 100 for several (name, returns, color), and the benchmark."""
+    fig = _figure(t, y_title="Value of €100", y_format=",.0f", height=480)
+    for name, returns, line in [
+        (*benchmark, _line(t.ink, 1.5, "dot")),
+        *((n, r, _line(color)) for n, r, color in reversed(lines)),
+    ]:
+        first = returns.index[0] - (returns.index[1] - returns.index[0])
+        wealth = pd.concat([pd.Series([100.0], [first]), 100 * (1 + returns).cumprod()])
+        fig.add_scatter(
+            x=wealth.index, y=wealth, name=name, mode="lines", line=line,
+            hovertemplate="€%{y:,.0f}<extra>%{fullData.name}</extra>",
+        )  # fmt: skip
+    fig.update_layout(hovermode="x unified")
+    return fig
+
+
+def weight_history(weights: pd.DataFrame, t: Theme):
+    """Weights at each rebalancing date, darker meaning larger."""
+    fig = _figure(t, height=max(320, 34 * weights.shape[1] + 90))
+    fig.add_heatmap(
+        x=weights.index, y=list(weights.columns), z=weights.to_numpy().T,
+        zmin=0, zmax=max(float(weights.to_numpy().max()), 0.01), ygap=2,
+        colorscale=[[0, t.midpoint], [1, t.blue]],
+        colorbar=dict(
+            thickness=10, outlinewidth=0, tickformat=".0%", tickfont_color=t.muted
+        ),
+        hovertemplate="%{y}<br>From %{x|%d %b %Y}<br>%{z:.1%}<extra></extra>",
+    )  # fmt: skip
+    fig.update_yaxes(autorange="reversed", showgrid=False)
+    return fig

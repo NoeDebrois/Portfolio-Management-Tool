@@ -89,6 +89,11 @@ def load_prices(source: str, symbols: tuple[str, ...], start: date) -> pd.DataFr
     return pd.concat(parts, axis=1).sort_index()[list(symbols)]
 
 
+@st.cache_data(ttl=SIX_HOURS, show_spinner="Loading the ECB rate…")
+def load_short_rate(start: date) -> pd.Series:
+    return data.ecb_short_rate(start)
+
+
 @dataclass(frozen=True)
 class Context:
     """The user's settings and the returns every page works from."""

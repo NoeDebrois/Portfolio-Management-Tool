@@ -15,6 +15,7 @@ explains the theory next to the charts.
 | Risk and return | Arithmetic and geometric means, volatility, drawdown, skewness, kurtosis |
 | Diversification | Correlations, two-asset mixes, effect of the number of holdings |
 | Efficient frontier | Minimum variance, maximum Sharpe, capital allocation line, investor utility |
+| Test on unseen years | Walk-forward test of the optimised portfolios against equal weights, with trading costs |
 | Beta and CAPM | Beta regression, security market line, systematic and nonsystematic risk |
 | Performance | Capital market line, Sharpe, Treynor, M² and Jensen's alpha |
 | Bonds | Yield curves, price, yield, duration, convexity and payments of each bond |
@@ -95,8 +96,9 @@ Another price source only needs a `prices(tickers, start)` method; see
 - Returns are weekly or monthly. Daily returns would understate correlations between
   Europe and the US, whose markets close at different times.
 - The portfolio is rebalanced to its target weights every period, without costs or taxes.
-- Optimised portfolios are fitted and measured on the same history, so they look better
-  than they would have been in practice.
+- On the efficient frontier page, portfolios are fitted and measured on the same history, so
+  they look better than they would have been in practice. The test on unseen years corrects
+  this, but not the fact that the holdings themselves were picked with hindsight.
 - Optimisation uses SciPy's SLSQP solver. Tests compare it with closed-form solutions.
 - Bond prices are calculated from the curves. They are not market quotes. Tests check the
   pricing against published US Treasury auction results.
@@ -114,7 +116,7 @@ Another price source only needs a `prices(tickers, start)` method; see
 ```
 app.py             Sidebar, data loading and navigation
 views/             One file per page
-portfolio_tool/    Statistics, optimisation, CAPM, bonds, scenarios, data and charts, usable without the app
+portfolio_tool/    Statistics, optimisation, CAPM, backtest, bonds, scenarios, data and charts, usable without the app
 tests/             Tests of the maths, the data handling and every page
 ```
 
@@ -122,6 +124,6 @@ Run the tests with `pip install -r requirements-dev.txt && pytest`.
 
 ## Next steps
 
-Tests of the optimised portfolios on data they have not seen.
+More robust optimisation (shrinkage, Black-Litterman), corporate bonds and an online demo.
 
 *For education only. Not investment advice.*

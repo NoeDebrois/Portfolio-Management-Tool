@@ -15,6 +15,7 @@ from views.common import (
     load_bond_list,
     load_curve,
     load_prices,
+    load_short_rate,
 )
 
 st.set_page_config("Portfolio Management Tool", ":material/monitoring:", layout="wide")
@@ -33,11 +34,6 @@ DEFAULTS = {
         data.SimulatedPrices.MARKET,
     ),
 }
-
-
-@st.cache_data(ttl=SIX_HOURS, show_spinner="Loading the ECB rate…")
-def load_short_rate(start: date) -> pd.Series:
-    return data.ecb_short_rate(start)
 
 
 @st.cache_data(ttl=SIX_HOURS, show_spinner="Searching…")
@@ -169,6 +165,7 @@ pages = st.navigation(
         st.Page("views/risk_return.py", title="Risk and return", icon=":material/show_chart:", default=True),
         st.Page("views/diversification.py", title="Diversification", icon=":material/hub:"),
         st.Page("views/efficient_frontier.py", title="Efficient frontier", icon=":material/target:"),
+        st.Page("views/backtest.py", title="Test on unseen years", icon=":material/history:"),
         st.Page("views/capm.py", title="Beta and CAPM", icon=":material/timeline:"),
         st.Page("views/performance.py", title="Performance", icon=":material/leaderboard:"),
         st.Page("views/bonds.py", title="Bonds", icon=":material/account_balance:"),

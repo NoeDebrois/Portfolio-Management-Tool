@@ -15,6 +15,7 @@ PAGES = [
     "risk_return",
     "diversification",
     "efficient_frontier",
+    "backtest",
     "capm",
     "performance",
     "bonds",
@@ -59,7 +60,11 @@ def no_network(monkeypatch):
         lambda: {name: {} for name in COUNTRIES} | {"DE": {bund: "DE000BU2Z064"}},
     )
     monkeypatch.setattr(data, "country_yields", invented_yields)
-    monkeypatch.setattr(data, "ecb_short_rate", lambda start: pd.Series([0.02, 0.02]))
+    monkeypatch.setattr(
+        data,
+        "ecb_short_rate",
+        lambda start: pd.Series(0.02, pd.bdate_range(start, pd.Timestamp.today())),
+    )
 
 
 @pytest.fixture
@@ -106,7 +111,7 @@ def live(monkeypatch):
     return AppTest.from_file("../app.py", default_timeout=60).run()
 
 
-@pytest.mark.parametrize("page", ["bonds", "cash_flows", "scenarios"])
+@pytest.mark.parametrize("page", ["backtest", "bonds", "cash_flows", "scenarios"])
 def test_page_runs_on_live_data(live, page):
     live.switch_page(f"views/{page}.py").run()
     assert not live.exception and not live.error
