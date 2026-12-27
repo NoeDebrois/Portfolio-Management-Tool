@@ -12,6 +12,7 @@ st.set_page_config("Portfolio Management Tool", ":material/monitoring:", layout=
 
 LIVE, SIMULATED = "Live market data", "Simulated data"
 SIX_HOURS = 6 * 3600
+MAX_HOLDINGS = 15
 DEFAULTS = {
     LIVE: (["MSFT", "JNJ", "JPM", "KO", "MC.PA", "SAP.DE", "TTE.PA"], "IWDA.AS"),
     SIMULATED: (list(data.SimulatedPrices.ASSETS), data.SimulatedPrices.MARKET),
@@ -29,8 +30,66 @@ def load_short_rate(start: date) -> pd.Series:
     return data.ecb_short_rate(start)
 
 
+@st.cache_data(ttl=SIX_HOURS, show_spinner="Searching…")
+def search(query: str) -> dict[str, str]:
+    return data.search_yahoo(query)
+
+
+# The table widget only remembers edits made to the rows it was given. To change
+# those rows from code, we store new ones and give the widget a new key.
+def reset_table(source: str, rows: pd.DataFrame):
+    st.session_state[f"rows-{source}"] = rows.reset_index(drop=True)
+    st.session_state[f"version-{source}"] = (
+        st.session_state.get(f"version-{source}", 0) + 1
+    )
+
+
+def keep_edits():
+    """Streamlit forgets a widget that is not shown, so save both tables."""
+    for source in DEFAULTS:
+        if f"edited-{source}" in st.session_state:
+            reset_table(source, st.session_state[f"edited-{source}"])
+
+
 def use_simulated():
+    keep_edits()
     st.session_state["source"] = SIMULATED
+
+
+def add_holding(ticker: str):
+    rows = st.session_state[f"edited-{LIVE}"].dropna()
+    weight = rows["Weight"].mean() if rows["Weight"].sum() > 0 else 1.0
+    new = pd.DataFrame({"Holding": [ticker], "Weight": [weight]})
+    reset_table(LIVE, pd.concat([rows, new]))
+    st.session_state["query"] = ""
+
+
+def ticker_search(held: set[str]):
+    query = st.text_input(
+        "Add a stock or ETF", placeholder="Company name or ticker", key="query"
+    ).strip()
+    if not query:
+        return
+    try:
+        matches = search(query)
+    except data.DataError:
+        st.warning("The search is not available. Type the ticker in the table below.")
+        return
+    if not matches:
+        st.caption("No stock or ETF found.")
+        return
+    ticker = st.selectbox("Matches", list(matches), format_func=matches.get)
+    full = len(held) >= MAX_HOLDINGS
+    st.button(
+        "Already in your portfolio" if ticker in held else f"Add {ticker}",
+        on_click=add_holding,
+        args=(ticker,),
+        disabled=ticker in held or full,
+        type="primary",
+        width="stretch",
+    )
+    if full:
+        st.caption(f"The limit is {MAX_HOLDINGS} holdings. Remove one first.")
 
 
 pages = st.navigation(
@@ -45,25 +104,34 @@ pages = st.navigation(
 
 with st.sidebar:
     st.header("Your portfolio")
-    source = st.radio("Data", [LIVE, SIMULATED], key="source")
+    source = st.radio("Data", [LIVE, SIMULATED], key="source", on_change=keep_edits)
     tickers, benchmark = DEFAULTS[source]
-    st.caption(
-        "Yahoo Finance tickers. Weights are rescaled to 100%."
-        if source == LIVE
-        else "Invented assets, to try the app offline. Weights are rescaled to 100%."
-    )
+    if f"rows-{source}" not in st.session_state:
+        reset_table(
+            source, pd.DataFrame({"Holding": tickers, "Weight": [1.0] * len(tickers)})
+        )
+    rows = st.session_state[f"rows-{source}"]
+    if source == LIVE:
+        edited = st.session_state.get(f"edited-{LIVE}", rows)
+        ticker_search(set(edited["Holding"].dropna().str.strip().str.upper()))
     table = st.data_editor(
-        pd.DataFrame({"Holding": tickers, "Weight": [1.0] * len(tickers)}),
+        rows,
         num_rows="dynamic",
         hide_index=True,
         width="stretch",
-        key=f"holdings-{source}",
+        key=f"holdings-{source}-{st.session_state[f'version-{source}']}",
         column_config={
             "Holding": st.column_config.TextColumn(required=True),
             "Weight": st.column_config.NumberColumn(
                 min_value=0.0, default=1.0, required=True, format="%.2f"
             ),
         },
+    )
+    st.session_state[f"edited-{source}"] = table
+    st.caption(
+        ("" if source == LIVE else "Invented assets, to try the app offline. ")
+        + "Weights are rescaled to 100%. To remove a holding, tick its row and click "
+        "the bin icon above the table."
     )
     if source == LIVE:
         benchmark = st.text_input(
@@ -97,14 +165,17 @@ if source == LIVE:
     names, benchmark = names.str.upper(), benchmark.strip().upper()
 weights = holdings["Weight"].groupby(names.to_numpy(), sort=False).sum()
 weights = weights[weights.index != ""]
-if not 2 <= len(weights) <= 15 or weights.sum() <= 0 or not benchmark:
-    st.info("Enter 2 to 15 holdings with a positive total weight, and a benchmark.")
+if not 2 <= len(weights) <= MAX_HOLDINGS or weights.sum() <= 0 or not benchmark:
+    st.info(
+        f"Enter 2 to {MAX_HOLDINGS} holdings with a positive total weight, and a benchmark."
+    )
     st.stop()
 weights = weights / weights.sum()
 
 try:
     symbols = tuple(dict.fromkeys([*weights.index, benchmark]))
-    returns = stats.to_returns(load_prices(source, symbols, start), frequency)
+    prices = load_prices(source, symbols, start)
+    returns = stats.to_returns(prices, frequency)
 except data.DataError as error:
     st.error(str(error))
     st.button("Use simulated data instead", on_click=use_simulated)
@@ -115,6 +186,14 @@ if len(returns) < 24:
 
 if source == SIMULATED:
     st.warning("Simulated data: these assets are invented.", icon=":material/science:")
+
+first_prices = prices.apply(pd.Series.first_valid_index)
+if first_prices.max() - first_prices.min() > timedelta(days=60):
+    st.info(
+        f"{first_prices.idxmax()} only has prices from {first_prices.max():%d %b %Y}, "
+        "so every calculation starts there.",
+        icon=":material/event:",
+    )
 
 st.session_state["context"] = Context(
     weights=weights,

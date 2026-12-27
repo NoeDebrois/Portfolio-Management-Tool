@@ -95,6 +95,27 @@ class YahooPrices:
         )
 
 
+def search_yahoo(query: str) -> dict[str, str]:
+    """Stocks and ETFs matching a name or ticker, as {ticker: description}."""
+    import yfinance as yf
+
+    try:
+        quotes = yf.Search(query, max_results=10, news_count=0).quotes
+    except Exception as error:
+        raise DataError(f"The search failed: {error}") from error
+    return {
+        q["symbol"]: " · ".join(
+            [
+                q["symbol"],
+                " ".join((q.get("longname") or q.get("shortname") or "").split()),
+                q.get("exchDisp") or "",
+            ]
+        )
+        for q in quotes
+        if q.get("quoteType") in ("EQUITY", "ETF")
+    }
+
+
 class SimulatedPrices:
     """Invented assets drawn from a one-factor model. Not market data.
 

@@ -18,6 +18,8 @@ explains the theory next to the charts.
 | Beta and CAPM | Beta regression, security market line, systematic and nonsystematic risk |
 | Performance | Capital market line, Sharpe, Treynor, M² and Jensen's alpha |
 
+Holdings are found by company name or ticker and added from the sidebar.
+
 Weight limits and short sales can be changed, and expected returns can come from
 historical means or from the CAPM.
 

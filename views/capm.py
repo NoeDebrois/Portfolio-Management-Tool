@@ -90,8 +90,12 @@ with st.expander("The theory", icon=":material/school:"):
     st.markdown(r"""
 **Beta** measures sensitivity to the market. It is the slope of a regression of excess
 returns on market excess returns:
-$$R_i-R_f=\alpha_i+\beta_i(R_m-R_f)+\varepsilon_i,\qquad
-\beta_i=\frac{\text{Cov}(R_i,R_m)}{\sigma_m^2}=\frac{\rho_{im}\sigma_i}{\sigma_m}$$
+
+$$
+R_i-R_f=\alpha_i+\beta_i(R_m-R_f)+\varepsilon_i,\qquad
+\beta_i=\frac{\text{Cov}(R_i,R_m)}{\sigma_m^2}=\frac{\rho_{im}\sigma_i}{\sigma_m}
+$$
+
 
 **Variance splits in two:** $\sigma_i^2=\beta_i^2\sigma_m^2+\sigma_\varepsilon^2$, the
 systematic and the nonsystematic part. A portfolio's beta is the weighted average of

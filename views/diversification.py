@@ -72,14 +72,22 @@ st.caption(
 with st.expander("The theory", icon=":material/school:"):
     st.markdown(r"""
 **Portfolio variance** depends on every pair of assets:
-$$\sigma_P^2=\sum_i\sum_j w_iw_j\,\rho_{ij}\sigma_i\sigma_j$$
+
+$$
+\sigma_P^2=\sum_i\sum_j w_iw_j\,\rho_{ij}\sigma_i\sigma_j
+$$
+
 
 For two assets,
 $\sigma_P^2=w_1^2\sigma_1^2+w_2^2\sigma_2^2+2w_1w_2\rho\,\sigma_1\sigma_2$. With $\rho=1$
 this is $(w_1\sigma_1+w_2\sigma_2)^2$, a plain average. Any $\rho<1$ gives less.
 
 **Many assets with equal weights:**
-$$\sigma_P^2=\frac{\overline{\sigma^2}}{N}+\left(1-\frac1N\right)\overline{\text{Cov}}$$
+
+$$
+\sigma_P^2=\frac{\overline{\sigma^2}}{N}+\left(1-\frac1N\right)\overline{\text{Cov}}
+$$
+
 
 As $N$ grows the first term vanishes and only the average covariance is left. That
 remainder is the market risk that all holdings share.

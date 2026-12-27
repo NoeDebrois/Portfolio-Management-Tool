@@ -124,20 +124,32 @@ st.warning(
 with st.expander("The theory", icon=":material/school:"):
     st.markdown(r"""
 **Frontier.** For each target return $\mu^*$, find the weights with the least variance:
-$$\min_w\ w^\top\Sigma w\quad\text{subject to}\quad w^\top\mu=\mu^*,\quad
-w^\top\mathbf 1=1$$
+
+$$
+\min_w\ w^\top\Sigma w\quad\text{subject to}\quad w^\top\mu=\mu^*,\quad
+w^\top\mathbf 1=1
+$$
+
 plus your weight limits. The part above the **global minimum-variance** portfolio is
 the efficient frontier: below it, another portfolio offers more return for the same risk.
 
 **Capital allocation line.** Mixing a risky portfolio $P$ with the risk-free asset gives
 a straight line, whose slope is the Sharpe ratio:
-$$E(R)=R_f+\frac{E(R_P)-R_f}{\sigma_P}\,\sigma$$
+
+$$
+E(R)=R_f+\frac{E(R_P)-R_f}{\sigma_P}\,\sigma
+$$
+
 The best line touches the frontier at the **tangency portfolio**.
 
 **Utility.** An investor with risk aversion $A$ values a portfolio at
 $U=E(R)-\tfrac12A\sigma^2$. The share of wealth in the tangency portfolio that maximises
 it is
-$$y^*=\frac{E(R_P)-R_f}{A\,\sigma_P^2}$$
+
+$$
+y^*=\frac{E(R_P)-R_f}{A\,\sigma_P^2}
+$$
+
 
 **Two-fund separation.** Everyone holds the same risky portfolio. Risk aversion only
 decides how much goes in it.
