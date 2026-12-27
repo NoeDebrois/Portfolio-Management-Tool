@@ -11,13 +11,28 @@ import pandas as pd
 from scipy.optimize import brentq
 
 DAYS_PER_YEAR = 365.25
-MARKETS = {
+CURVES = {
     "EUR": "Euro area, AAA rated",
     "EUR-ALL": "Euro area, all ratings",
     "US": "US Treasury",
 }
+COUNTRIES = {
+    "DE": "Germany",
+    "FR": "France",
+    "IT": "Italy",
+    "ES": "Spain",
+    "NL": "Netherlands",
+    "BE": "Belgium",
+    "AT": "Austria",
+    "PT": "Portugal",
+    "FI": "Finland",
+    "IE": "Ireland",
+    "GR": "Greece",
+}
+MARKETS = CURVES | COUNTRIES
 _NAME = re.compile(
-    r"(EUR-ALL|EUR|US) (\d+(?:\.\d+)?)% (\d{4}-\d{2}-\d{2})(?: ([+-]\d+)BP)?"
+    rf"({'|'.join(MARKETS)}) (\d+(?:\.\d+)?)% (\d{{4}}-\d{{2}}-\d{{2}})"
+    r"(?: ([+-]\d+)BP)?"
 )
 
 
@@ -41,7 +56,7 @@ class Bond:
             day = date.fromisoformat(maturity)
         except ValueError:
             return None
-        return cls(market, float(coupon) / 100, day, int(spread or 0) / 1e4)
+        return cls(market, round(float(coupon) / 100, 7), day, int(spread or 0) / 1e4)
 
     @property
     def name(self) -> str:
@@ -55,7 +70,7 @@ class Bond:
     @property
     def frequency(self) -> int:
         """Coupons per year."""
-        return 2 if self.market == "US" else 1
+        return 2 if self.market in ("US", "IT") else 1
 
     def _coupon_date(self, periods_before_maturity: int) -> pd.Timestamp:
         end = pd.Timestamp(self.maturity)

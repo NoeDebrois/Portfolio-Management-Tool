@@ -3,8 +3,17 @@ import pandas as pd
 import streamlit as st
 
 from portfolio_tool import plots
-from portfolio_tool.bonds import MARKETS, Bond, analyse, price_from_yield
-from views.common import LIVE, context, curve, show, theme
+from portfolio_tool.bonds import COUNTRIES, CURVES, Bond, analyse, price_from_yield
+from portfolio_tool.data import DataError
+from views.common import (
+    LIVE,
+    context,
+    curve,
+    load_bond_list,
+    load_country_yields,
+    show,
+    theme,
+)
 
 c, t = context(), theme()
 
@@ -16,18 +25,28 @@ earlier = st.toggle("Show one year earlier")
 years = np.linspace(0.25, 30, 120)
 colors = {"EUR": t.blue, "EUR-ALL": t.aqua, "US": t.orange}
 lines, dates = [], []
-for market in MARKETS if c.source == LIVE else ["EUR"]:
+for market in CURVES if c.source == LIVE else ["EUR"]:
     history = curve(market)
     rates = np.exp(history.zero(years)) - 1  # as yearly compounded rates
     past = history.dates.searchsorted(history.dates[-1] - pd.DateOffset(years=1))
     lines.append(
-        (MARKETS[market], colors[market], years, rates[-1], rates[past])
+        (CURVES[market], colors[market], years, rates[-1], rates[past])
         if earlier
-        else (MARKETS[market], colors[market], years, rates[-1], None)
+        else (CURVES[market], colors[market], years, rates[-1], None)
     )
-    dates.append(f"{MARKETS[market]} on {history.dates[-1]:%d %b %Y}")
+    dates.append(f"{CURVES[market]} on {history.dates[-1]:%d %b %Y}")
 show(plots.yield_curves(lines, t), "curves")
 st.caption("Zero-coupon yields. " + ", ".join(dates) + ".")
+
+if c.source == LIVE:
+    st.subheader("Ten-year yields by country")
+    monthly = load_country_yields(c.start).dropna(how="all")
+    latest = monthly.iloc[-1].rename(COUNTRIES)
+    show(plots.ranked_bars(latest, ".2%", t, {}), "countries")
+    st.caption(
+        f"Average for {monthly.index[-1].strftime('%B %Y')}, published by the ECB. The gap with "
+        "Germany is the extra yield investors ask to lend to each country."
+    )
 
 st.subheader("One bond in detail")
 choices = c.bonds
@@ -42,6 +61,13 @@ for name, bond in choices.items():
 name = st.selectbox("Bond", list(choices))
 bond: Bond = choices[name]
 a = results[name]
+if c.source == LIVE and bond.market in ("US", *COUNTRIES):
+    try:
+        code = load_bond_list(bond.market).get(bond)
+    except DataError:
+        code = None
+    if code:
+        st.caption(f"{'CUSIP' if bond.market == 'US' else 'ISIN'} {code}")
 for column, label, value in zip(
     st.columns(5),
     ("Clean price", "Accrued interest", "Yield", "Modified duration", "Convexity"),
@@ -102,8 +128,8 @@ st.dataframe(
 )
 st.info(
     "These are model prices, calculated from the official yield curves. They are not "
-    "market quotes, and can differ from the price of an individual bond. Euro bonds are "
-    "priced on the curve of a group of countries, plus the spread you choose.",
+    "market quotes. For a country, the curve is the AAA curve plus the country's spread, "
+    "estimated from its latest monthly 10-year yield, so it misses moves since then.",
     icon=":material/info:",
 )
 

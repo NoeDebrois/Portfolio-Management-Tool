@@ -6,7 +6,9 @@ Yahoo Finance can be replaced without touching the rest of the app.
 
 from __future__ import annotations
 
+import gzip
 import io
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from typing import Protocol
@@ -15,12 +17,14 @@ import numpy as np
 import pandas as pd
 import requests
 
-from portfolio_tool.bonds import Bond
+from portfolio_tool.bonds import COUNTRIES, Bond
 from portfolio_tool.curves import GridCurve, SvenssonCurve, bootstrap_par_yields
 
 ECB_URL = "https://data-api.ecb.europa.eu/service/data/{key}"
 ECB_3M_AAA = "YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_3M"
 ECB_CURVES = {"EUR": "G_N_A", "EUR-ALL": "G_N_C"}  # AAA rated, all ratings
+ECB_SITE = "https://www.ecb.europa.eu"
+ASSET_LIST_PAGE = "/mopo/coll/assets/html/list-MID.en.html"
 SVENSSON = ["BETA0", "BETA1", "BETA2", "BETA3", "TAU1", "TAU2"]
 TREASURY_YIELDS_URL = (
     "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
@@ -256,17 +260,40 @@ def treasury_curve(start: date) -> GridCurve:
     return bootstrap_par_yields(par)
 
 
+def country_yields(start: date) -> pd.DataFrame:
+    """Average 10-year government bond yield, one row per month and column per country.
+
+    These are the ECB's long-term interest rates for convergence purposes.
+    """
+    countries = "+".join(COUNTRIES)
+    response = _get(
+        ECB_URL.format(key=f"IRS/M.{countries}.L.L40.CI.0000.EUR.N.Z"),
+        "The ECB",
+        startPeriod=f"{start:%Y-%m}",
+        format="csvdata",
+    )
+    try:
+        table = pd.read_csv(io.StringIO(response.text))
+        table["Month"] = pd.PeriodIndex(table["TIME_PERIOD"], freq="M")
+        wide = table.pivot(index="Month", columns="REF_AREA", values="OBS_VALUE")
+        return wide.reindex(columns=list(COUNTRIES)).sort_index() / 100
+    except (KeyError, ValueError) as error:
+        raise DataError("The ECB returned data in an unknown format.") from error
+
+
 def curve(market: str, start: date) -> SvenssonCurve | GridCurve:
+    """One of the published curves. Countries are built from these by the caller."""
     return treasury_curve(start) if market == "US" else ecb_curve(market, start)
 
 
-def treasury_bonds() -> list[Bond]:
-    """Fixed-rate US notes and bonds that have not matured, shortest first."""
+def treasury_bonds() -> dict[Bond, str]:
+    """Outstanding fixed-rate US notes and bonds with their CUSIP, shortest first."""
     response = _get(
         TREASURY_AUCTIONS_URL,
         "The US Treasury",
         **{
-            "fields": "int_rate,maturity_date,inflation_index_security,floating_rate",
+            "fields": "cusip,int_rate,maturity_date,inflation_index_security,"
+            "floating_rate",
             "filter": "security_type:in:(Note,Bond),"
             f"maturity_date:gt:{date.today().isoformat()}",
             "page[size]": 5000,
@@ -279,7 +306,7 @@ def treasury_bonds() -> list[Bond]:
                 "US",
                 round(float(row["int_rate"]) / 100, 7),
                 date.fromisoformat(row["maturity_date"]),
-            )
+            ): row["cusip"]
             for row in response.json()["data"]
             if row["int_rate"] != "null"
             and row["inflation_index_security"] != "Yes"
@@ -287,7 +314,89 @@ def treasury_bonds() -> list[Bond]:
         }
     except (KeyError, ValueError) as error:
         raise DataError("The US Treasury sent an unknown format.") from error
-    return sorted(found, key=lambda bond: (bond.maturity, bond.coupon))
+    return _by_maturity(found)
+
+
+def _by_maturity(found: dict[Bond, str]) -> dict[Bond, str]:
+    return dict(sorted(found.items(), key=lambda x: (x[0].maturity, x[0].coupon)))
+
+
+# How to recognise ordinary bonds in the ECB list. It marks inflation-linked bonds as
+# fixed-rate, and also holds private placements, savings notes and amortising bonds.
+# ISIN prefixes and the days on which each country's bonds mature tell them apart.
+ISIN_PREFIX = {country: country for country in COUNTRIES} | {
+    "BE": "BE0000",
+    "PT": "PTOTE",
+}
+
+
+def _is_ordinary(country: str, isin: str, maturity: date) -> bool:
+    if not isin.startswith(ISIN_PREFIX[country]):
+        return False
+    day = (maturity.month, maturity.day)
+    if country == "DE":
+        return not isin.startswith("DE00010305")  # inflation-linked Bunds
+    if country == "FR":
+        return day not in {(3, 1), (7, 25)}  # OATi and OAT€i
+    if country == "IT":
+        # Linked and retail bonds mature on other days, as do some ordinary ones.
+        return maturity.day == 1
+    if country == "ES":
+        return not date(maturity.year, 11, 28) <= maturity <= date(maturity.year, 12, 2)
+    if country == "IE":
+        return maturity.day != 20  # amortising bonds
+    return True
+
+
+def parse_eligible_assets(content: bytes) -> dict[str, dict[Bond, str]]:
+    """Ordinary government bonds with their ISIN, by country, from the ECB file."""
+    try:
+        table = pd.read_csv(
+            io.BytesIO(content), encoding="utf-16", sep="\t", dtype=str
+        ).rename(columns=str.strip)
+        table = table[
+            (table["ISSUER_GROUP"] == "IG2")  # central governments
+            & (table["COUPON_DEFINITION"] == "CD4")  # fixed rate
+            & (table["DENOMINATION"] == "EUR")
+        ]
+        table = table.assign(
+            country=table["ISSUER_RESIDENCE"].str[2:],
+            maturity=pd.to_datetime(
+                table["MATURITY_DATE"].str[:10], format="%d/%m/%Y"
+            ).dt.date,
+            issued=pd.to_datetime(table["ISSUANCE_DATE"].str[:10], format="%d/%m/%Y"),
+            coupon=table["COUPON_RATE (%)"].astype(float) / 100,
+        ).sort_values("issued", ascending=False)
+    except (KeyError, ValueError) as error:
+        raise DataError("The ECB's bond list has an unknown format.") from error
+    today = date.today()
+    longest = date(today.year + 30, 12, 31)
+    result: dict[str, dict[Bond, str]] = {country: {} for country in COUNTRIES}
+    for row in table.itertuples():
+        if (
+            row.country in COUNTRIES
+            and today < row.maturity <= longest
+            and _is_ordinary(row.country, row.ISIN_CODE, row.maturity)
+        ):
+            # Germany's green twins share all terms; the older bond's ISIN is kept.
+            bond = Bond(row.country, round(row.coupon, 7), row.maturity)
+            result[row.country][bond] = row.ISIN_CODE
+    return {country: _by_maturity(found) for country, found in result.items()}
+
+
+def euro_bonds() -> dict[str, dict[Bond, str]]:
+    """Bonds of each country in the ECB's daily list of eligible marketable assets."""
+    page = _get(ECB_SITE + ASSET_LIST_PAGE, "The ECB's website").text
+    link = re.search(r'"(/[^"]*/ea_csv_\d{6}\.csv\.gz)"', page)
+    if not link:
+        raise DataError("The ECB's bond list was not found on its page.")
+    content = _get(ECB_SITE + link[1], "The ECB's website").content
+    if content[:2] == b"\x1f\x8b":
+        content = gzip.decompress(content)
+    found = parse_eligible_assets(content)
+    if not any(found.values()):
+        raise DataError("The ECB's bond list has no government bonds.")
+    return found
 
 
 def simulated_curve(start: date) -> SvenssonCurve:

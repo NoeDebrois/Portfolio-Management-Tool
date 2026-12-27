@@ -130,3 +130,20 @@ def test_index_falls_by_duration_when_rates_rise():
     change = bonds.total_return_index(bond, dates[-1], curve).pct_change().iloc[-1]
     macaulay = bonds.analyse(bond, dates[-1], curve).macaulay
     assert change == pytest.approx(-macaulay * 0.001 + 0.03 / 365.25, abs=5e-5)
+
+
+def test_country_curve_reproduces_the_published_ten_year_yield():
+    days = pd.bdate_range("2026-01-01", "2026-03-31")
+
+    def level(beta0):
+        return curves.SvenssonCurve(
+            pd.DataFrame(
+                {"BETA0": beta0, "BETA1": -0.01, "BETA2": 0.0, "BETA3": 0.0}
+                | {"TAU1": 2.0, "TAU2": 9.0},
+                index=days,
+            )
+        )
+
+    months = pd.period_range("2026-01", "2026-03", freq="M")
+    italy = curves.country_curve(level(0.03), level(0.035), pd.Series(0.045, months))
+    assert curves.ten_year_par_yield(italy)[-1] == pytest.approx(0.045, abs=2e-5)

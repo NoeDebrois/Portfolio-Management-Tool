@@ -19,10 +19,11 @@ explains the theory next to the charts.
 | Performance | Capital market line, Sharpe, Treynor, M² and Jensen's alpha |
 | Bonds | Yield curves, price, yield, duration, convexity and payments of each bond |
 | Cash flows and rates | Calendar of future payments, effect of a change in interest rates |
+| Scenarios | Past crises replayed on today's portfolio, and shocks you choose |
 
 Holdings are found by company name or ticker and added from the sidebar. So
-are bonds: any fixed-rate US Treasury note or bond outstanding, or a euro area government
-bond whose maturity, coupon and spread you choose.
+are bonds: fixed-rate government bonds of the US and of 11 euro area countries, or a bond whose
+terms you choose.
 
 Weight limits and short sales can be changed, and expected returns can come from
 historical means or from the CAPM.
@@ -75,6 +76,12 @@ Choose **Simulated data** in the sidebar to try it without a connection.
   [ECB](https://data.ecb.europa.eu/methodology/yield-curves).
 - **Euro yield curves and exchange rate:** ECB, daily curves of euro area government bonds,
   AAA rated or all ratings.
+- **Euro area bonds:** the ECB's daily
+  [list of eligible assets](https://www.ecb.europa.eu/mopo/coll/assets/html/list-MID.en.html),
+  which gives ISIN, coupon and maturity. The list does not mark inflation-linked bonds, so
+  the app leaves them out by ISIN and maturity date. For Italy, it keeps only the bonds
+  that mature on the first of a month.
+- **Country yields:** monthly 10-year yields, also from the ECB.
 - **US yield curve and bonds:** par yields from the
   [US Treasury](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve)
   and terms of outstanding bonds from its
@@ -93,6 +100,12 @@ Another price source only needs a `prices(tickers, start)` method; see
 - Optimisation uses SciPy's SLSQP solver. Tests compare it with closed-form solutions.
 - Bond prices are calculated from the curves. They are not market quotes. Tests check the
   pricing against published US Treasury auction results.
+- A country's curve is the AAA curve plus its 10-year spread, with smaller spreads at short
+  maturities. The spread is monthly, so it misses the latest moves. On 23 December 2026,
+  prices of ten German bonds were within 0.25 of the Bundesbank's reference prices up to
+  ten years, and about 2 points too high at 30 years.
+- Past crises use the returns of the time. A stock that was not listed yet is replaced by
+  its beta times the market.
 - A bond's past returns are those of always holding a bond with today's coupon and
   remaining life, so they show the risk of the position as it is now.
 
@@ -101,7 +114,7 @@ Another price source only needs a `prices(tickers, start)` method; see
 ```
 app.py             Sidebar, data loading and navigation
 views/             One file per page
-portfolio_tool/    Statistics, optimisation, CAPM, bonds, data and charts, usable without the app
+portfolio_tool/    Statistics, optimisation, CAPM, bonds, scenarios, data and charts, usable without the app
 tests/             Tests of the maths, the data handling and every page
 ```
 
@@ -109,7 +122,6 @@ Run the tests with `pip install -r requirements-dev.txt && pytest`.
 
 ## Next steps
 
-Scenario analysis across stocks, rates and currencies, and tests of the optimised
-portfolios on data they have not seen.
+Tests of the optimised portfolios on data they have not seen.
 
 *For education only. Not investment advice.*

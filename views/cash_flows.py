@@ -4,7 +4,7 @@ import streamlit as st
 
 from portfolio_tool import plots
 from portfolio_tool.bonds import analyse, price_from_yield
-from views.common import context, curve, load_usd_per_euro, show, theme
+from views.common import context, curve, load_usd_per_euro, portfolio_value, show, theme
 
 c, t = context(), theme()
 
@@ -14,9 +14,7 @@ if not c.bonds:
     st.info("Your portfolio has no bond yet. Add one from the sidebar.")
     st.stop()
 
-total = st.number_input(
-    "Portfolio value (€)", 1_000, 100_000_000, 100_000, 1_000, format="%d"
-)
+total = portfolio_value()
 
 calendar, positions = [], {}
 for name, bond in c.bonds.items():

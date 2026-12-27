@@ -12,8 +12,9 @@ from views.common import (
     SIMULATED,
     SIX_HOURS,
     Context,
+    load_bond_list,
     load_curve,
-    load_usd_per_euro,
+    load_prices,
 )
 
 st.set_page_config("Portfolio Management Tool", ":material/monitoring:", layout="wide")
@@ -24,7 +25,7 @@ EURO_BOND = f"EUR 3% {TEN_YEARS_ON}"
 DEFAULTS = {
     LIVE: (
         ["MSFT", "JNJ", "JPM", "KO", "MC.PA", "SAP.DE", "TTE.PA"]
-        + [EURO_BOND, "US 4.625% 2036-08-15"],
+        + ["DE 2.9% 2036-02-15", "US 4.625% 2036-08-15"],
         "IWDA.AS",
     ),
     SIMULATED: (
@@ -32,46 +33,6 @@ DEFAULTS = {
         data.SimulatedPrices.MARKET,
     ),
 }
-
-
-def bond_prices(source: str, name: str, start: date) -> pd.Series:
-    bond = Bond.parse(name)
-    if source == SIMULATED and bond.market != "EUR":
-        raise data.DataError("Simulated data only has EUR bonds.")
-    curve = load_curve(source, bond.market, start)
-    today = curve.dates[-1]
-    if pd.Timestamp(bond.maturity) <= today:
-        raise data.DataError(f"{name} has already matured.")
-    index = bonds.total_return_index(bond, today, curve)
-    if bond.currency == "EUR":
-        return index
-    rate = load_usd_per_euro(start).to_frame(bond.currency)
-    return data.to_eur(index, bond.currency, rate)
-
-
-@st.cache_data(ttl=SIX_HOURS, show_spinner="Loading prices…")
-def load_stocks(source: str, tickers: tuple[str, ...], start: date) -> pd.DataFrame:
-    provider = data.YahooPrices() if source == LIVE else data.SimulatedPrices()
-    return provider.prices(list(tickers), start)
-
-
-def load_prices(source: str, symbols: tuple[str, ...], start: date) -> pd.DataFrame:
-    """Stock prices and bond indexes in EUR, one column per symbol."""
-    bond_names = [s for s in symbols if Bond.parse(s)]
-    unreadable = [s for s in symbols if "%" in s and s not in bond_names]
-    if unreadable:
-        raise data.DataError(
-            f"Could not read the bond {unreadable[0]}. Write it like {EURO_BOND}."
-        )
-    stocks = tuple(s for s in symbols if s not in bond_names)
-    parts = [load_stocks(source, stocks, start)] if stocks else []
-    parts += [bond_prices(source, name, start).rename(name) for name in bond_names]
-    return pd.concat(parts, axis=1).sort_index()[list(symbols)]
-
-
-@st.cache_data(ttl=SIX_HOURS, show_spinner="Loading US Treasury bonds…")
-def load_treasury_bonds() -> list[Bond]:
-    return data.treasury_bonds()
 
 
 @st.cache_data(ttl=SIX_HOURS, show_spinner="Loading the ECB rate…")
@@ -146,20 +107,34 @@ def stock_search(held: set[str]):
     add_button(LIVE, ticker, held, "add-stock")
 
 
+def issuer_label(market: str) -> str:
+    name = bonds.MARKETS[market]
+    return f"{name}, your own terms" if market in ("EUR", "EUR-ALL") else name
+
+
 def bond_picker(source: str, held: set[str], start: date):
-    markets = list(bonds.MARKETS) if source == LIVE else ["EUR"]
-    market = st.selectbox("Issuer", markets, format_func=bonds.MARKETS.get)
+    listed = ["US", *bonds.COUNTRIES]
+    markets = [*listed, "EUR", "EUR-ALL"] if source == LIVE else ["EUR"]
+    market = st.selectbox("Issuer", markets, format_func=issuer_label)
     try:
-        if market == "US":
-            choices = load_treasury_bonds()
-            target = TEN_YEARS_ON
-            nearest = min(choices, key=lambda b: abs(b.maturity - target))
+        if market in listed:
+            choices = load_bond_list(market)
+            if not choices:
+                st.caption("No bond found for this country.")
+                return
+            order = list(choices)
+            nearest = min(order, key=lambda b: abs(b.maturity - TEN_YEARS_ON))
             bond = st.selectbox(
                 "Bond",
-                choices,
-                index=choices.index(nearest),
-                format_func=lambda b: f"{b.maturity:%d %b %Y} · {b.coupon * 100:g}%",
-                help="All fixed-rate US Treasury notes and bonds now outstanding.",
+                order,
+                index=order.index(nearest),
+                format_func=lambda b: (
+                    f"{b.maturity:%d %b %Y} · {round(b.coupon * 100, 4):g}% · "
+                    f"{choices[b]}"
+                ),
+                key=f"choice-{market}",
+                help="Ordinary fixed-rate bonds now outstanding. Type to search by "
+                "year, coupon or ISIN.",
             )
         else:
             maturity = st.date_input(
@@ -198,6 +173,7 @@ pages = st.navigation(
         st.Page("views/performance.py", title="Performance", icon=":material/leaderboard:"),
         st.Page("views/bonds.py", title="Bonds", icon=":material/account_balance:"),
         st.Page("views/cash_flows.py", title="Cash flows and rates", icon=":material/calendar_month:"),
+        st.Page("views/scenarios.py", title="Scenarios", icon=":material/thunderstorm:"),
     ]
 )  # fmt: skip
 
@@ -224,6 +200,8 @@ with st.sidebar:
     else:
         with st.expander("Add a bond"):
             bond_picker(source, held, start)
+    # Also keeps the table's hover toolbar from covering the button above.
+    st.markdown("**Holdings**")
     table = st.data_editor(
         rows,
         num_rows="dynamic",
