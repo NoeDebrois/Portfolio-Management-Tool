@@ -25,13 +25,37 @@ historical means or from the CAPM.
 
 ## Run it
 
+You need **Python 3.10 or newer**. The Python that comes with macOS is often older
+(check with `python3 --version`), and installation then fails with
+`No matching distribution found for streamlit`.
+
+[uv](https://docs.astral.sh/uv/) avoids the problem: it downloads a suitable Python and
+leaves the system one alone. On macOS or Linux:
+
 ```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh   # then open a new terminal
+
 git clone https://github.com/NoeDebrois/Portfolio-Management-Tool.git
 cd Portfolio-Management-Tool
-python -m venv .venv && source .venv/bin/activate
+uv venv --clear --python 3.12
+uv pip install -r requirements.txt
+source .venv/bin/activate
+streamlit run app.py
+```
+
+`--clear` replaces the `.venv` folder left by an earlier attempt.
+
+<details>
+<summary>Without uv, if you already have Python 3.10 or newer</summary>
+
+```bash
+python3 -m venv --clear .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 streamlit run app.py
 ```
+
+</details>
 
 Choose **Simulated data** in the sidebar to try it without a connection.
 
